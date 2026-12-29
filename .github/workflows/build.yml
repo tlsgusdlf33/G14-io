@@ -23,6 +23,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Install Android platform 36 (runner SDK)
+        run: |
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null
       - name: Install Gradle
         run: |
           curl -sL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
@@ -57,6 +60,12 @@ jobs:
           (cd src/prototype && zip -qr ../../out/G14-prototype.zip .)
           ls -lh out
           if find out -iname '*.jks' -o -iname '*password*' | grep .; then exit 1; fi
+      - name: Verify AdMob app ID in manifest
+        run: |
+          "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2" dump xmltree out/G14-app-1.0.0.apk --file AndroidManifest.xml > /tmp/manifest.txt
+          grep -q 'com.google.android.gms.ads.APPLICATION_ID' /tmp/manifest.txt
+          grep -q 'ca-app-pub-2585881738799653~1275705872' /tmp/manifest.txt
+          echo "AdMob app ID verified in AndroidManifest.xml"
       - name: Publish latest release to private repo and delete older ones
         env:
           GH_TOKEN: ${{ secrets.G14_TOKEN }}
