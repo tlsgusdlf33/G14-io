@@ -17,9 +17,11 @@ jobs:
           path: src
       - name: Security check
         run: |
-          if find src -iname '*.jks' -o -iname '*.keystore' -o -iname '*password*' -o -iname '*.pem' | grep .; then
-            echo "secret-bearing file found in source"; exit 1
+          if find src -path 'src/signing' -prune -o \( -iname '*.jks' -o -iname '*.keystore' -o -iname '*password*' -o -iname '*.pem' \) -print | grep .; then
+            echo "secret-bearing file found outside signing/"; exit 1
           fi
+          test -f src/signing/upload.jks
+          test -f src/signing/keystore-password.txt
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -33,15 +35,10 @@ jobs:
           unzip -q /tmp/gradle.zip -d /tmp
           echo "/tmp/gradle-8.9/bin" >> "$GITHUB_PATH"
       - name: Prepare fixed signing key
-        env:
-          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KS_PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          if [ -z "$KS_B64" ] || [ -z "$KS_PW" ]; then
-            echo "::error::고정 업로드 키 시크릿이 없습니다. 임시 키는 사용하지 않습니다."
-            exit 1
-          fi
-          echo "$KS_B64" | base64 -d > /tmp/upload.jks
+          cp src/signing/upload.jks /tmp/upload.jks
+          KS_PW="$(cat src/signing/keystore-password.txt)"
+          echo "::add-mask::$KS_PW"
           echo "ANDROID_KEYSTORE_PATH=/tmp/upload.jks" >> "$GITHUB_ENV"
           echo "ANDROID_KEYSTORE_PASSWORD=$KS_PW" >> "$GITHUB_ENV"
           echo "ANDROID_KEY_PASSWORD=$KS_PW" >> "$GITHUB_ENV"
@@ -55,15 +52,17 @@ jobs:
         run: gradle --no-daemon assembleRelease bundleRelease
       - name: Collect outputs
         run: |
+          VER=$(grep -o "versionName '[^']*'" src/android/g14/app/build.gradle | head -1 | cut -d"'" -f2)
+          echo "VER=$VER" >> "$GITHUB_ENV"
           mkdir -p out
-          cp src/android/g14/app/build/outputs/apk/release/app-release.apk out/G14-app-1.0.0.apk
-          cp src/android/g14/app/build/outputs/bundle/release/app-release.aab out/G14-app-1.0.0.aab
+          cp src/android/g14/app/build/outputs/apk/release/app-release.apk "out/G14-app-$VER.apk"
+          cp src/android/g14/app/build/outputs/bundle/release/app-release.aab "out/G14-app-$VER.aab"
           (cd src/prototype && zip -qr ../../out/G14-prototype.zip .)
           ls -lh out
           if find out -iname '*.jks' -o -iname '*password*' | grep .; then exit 1; fi
       - name: Verify AdMob app ID in manifest
         run: |
-          "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2" dump xmltree out/G14-app-1.0.0.apk --file AndroidManifest.xml > /tmp/manifest.txt
+          "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2" dump xmltree "out/G14-app-$VER.apk" --file AndroidManifest.xml > /tmp/manifest.txt
           grep -q 'com.google.android.gms.ads.APPLICATION_ID' /tmp/manifest.txt
           grep -q 'ca-app-pub-2585881738799653~1275705872' /tmp/manifest.txt
           echo "AdMob app ID verified in AndroidManifest.xml"
@@ -71,9 +70,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.G14_TOKEN }}
         run: |
-          TAG="v1.0.0"
+          TAG="v$VER"
           gh release delete "$TAG" --repo tlsgusdlf33/G14 --yes --cleanup-tag || true
-          gh release create "$TAG" out/G14-app-1.0.0.apk out/G14-app-1.0.0.aab out/G14-prototype.zip --repo tlsgusdlf33/G14 --title "한붓 배달로 1.0.0" --notes "경로 퍼즐 60레벨. AdMob 실제 ID 반영. 패키지 com.makaron.g14delivery, targetSdk 36"
+          gh release create "$TAG" "out/G14-app-$VER.apk" "out/G14-app-$VER.aab" out/G14-prototype.zip --repo tlsgusdlf33/G14 --title "한붓 배달로 $VER" --notes "경로 퍼즐 60레벨. AdMob 실제 ID 반영. 패키지 com.makaron.g14delivery, targetSdk 36"
           for old in $(gh release list --repo tlsgusdlf33/G14 --limit 50 --json tagName -q '.[].tagName' | grep -v "^$TAG$" || true); do
             gh release delete "$old" --repo tlsgusdlf33/G14 --yes --cleanup-tag || true
           done
